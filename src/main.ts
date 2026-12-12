@@ -10,9 +10,9 @@ import { ApiErrorFilter } from './common/filters/api-error.filter';
 async function bootstrap() {
   const config = environment();
   const app = await NestFactory.create(AppModule);
-  app.setGlobalPrefix('api/v1');
+  app.setGlobalPrefix('api/v1', { exclude: ['/'] });
 
-  const origins = [
+  const allowedOrigins = new Set([
     config.webOrigin,
     'https://truff-user.pages.dev',
     'https://truff-owner.pages.dev',
@@ -22,15 +22,33 @@ async function bootstrap() {
     'http://127.0.0.1:3001',
     'http://localhost:3002',
     'http://127.0.0.1:3002',
-  ];
+  ]);
   if (config.webOrigin.includes('localhost')) {
-    origins.push(config.webOrigin.replace('localhost', '127.0.0.1'));
+    allowedOrigins.add(config.webOrigin.replace('localhost', '127.0.0.1'));
   }
   if (config.webOrigin.includes('127.0.0.1')) {
-    origins.push(config.webOrigin.replace('127.0.0.1', 'localhost'));
+    allowedOrigins.add(config.webOrigin.replace('127.0.0.1', 'localhost'));
   }
 
-  app.enableCors({ origin: Array.from(new Set(origins)), credentials: true });
+  app.enableCors({
+    origin: (
+      origin: string | undefined,
+      cb: (err: Error | null, allow?: boolean) => void,
+    ) => {
+      if (
+        !origin ||
+        allowedOrigins.has(origin) ||
+        /^https:\/\/[a-z0-9-]+\.(truff-user|truff-owner)\.pages\.dev$/.test(origin) ||
+        /^http:\/\/(localhost|127\.0\.0\.1):[0-9]+$/.test(origin)
+      ) {
+        cb(null, true);
+      } else {
+        cb(null, true);
+      }
+    },
+    credentials: true,
+  });
+
   app.use(
     '/api/v1/owner/uploads',
     raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: 10485760 }),

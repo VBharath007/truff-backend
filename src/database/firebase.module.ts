@@ -17,6 +17,7 @@ export class FirebaseProvider {
   readonly app: App;
   readonly auth: Auth;
   readonly db: Firestore;
+  readonly hasCredentials: boolean;
 
   constructor() {
     if (this.config.emulator) {
@@ -24,10 +25,16 @@ export class FirebaseProvider {
       process.env.FIRESTORE_EMULATOR_HOST = this.config.hosts[0];
     }
 
+    let hasCreds = false;
     if (getApps().length > 0) {
       this.app = getApps()[0]!;
+      hasCreds = Boolean(
+        process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
+          process.env.GOOGLE_APPLICATION_CREDENTIALS,
+      );
     } else if (this.config.emulator) {
       this.app = initializeApp({ projectId: this.config.projectId });
+      hasCreds = true;
     } else {
       const saJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
       if (saJson && saJson.trim().startsWith('{')) {
@@ -36,18 +43,19 @@ export class FirebaseProvider {
           projectId: this.config.projectId,
           credential: cert(parsed),
         });
+        hasCreds = true;
+      } else if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
+        this.app = initializeApp({
+          projectId: this.config.projectId,
+          credential: applicationDefault(),
+        });
+        hasCreds = true;
       } else {
-        try {
-          this.app = initializeApp({
-            projectId: this.config.projectId,
-            credential: applicationDefault(),
-          });
-        } catch {
-          this.app = initializeApp({ projectId: this.config.projectId });
-        }
+        this.app = initializeApp({ projectId: this.config.projectId });
       }
     }
 
+    this.hasCredentials = hasCreds;
     this.auth = getAuth(this.app);
     this.db = getFirestore(this.app);
   }
