@@ -1,0 +1,2 @@
+import {Module} from '@nestjs/common';import {AuthModule} from '../auth/auth.module';import {TurfsRepository} from '../turfs/turfs.repository';import {OwnerWorkspaceController} from './owner.controller';import {OwnerWorkspaceRepository} from './owner.repository';import {OwnerWorkspaceService} from './owner.service';
+@Module({imports:[AuthModule],providers:[TurfsRepository,OwnerWorkspaceRepository,OwnerWorkspaceService],controllers:[OwnerWorkspaceController]})export class OwnerWorkspaceModule{}

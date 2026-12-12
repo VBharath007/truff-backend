@@ -1,0 +1,15 @@
+import {Injectable} from '@nestjs/common';
+import {randomUUID,createHash} from 'node:crypto';
+import {FieldValue} from 'firebase-admin/firestore';
+import {FirebaseProvider} from '../database/firebase.module';
+/** Inbox delivery is a single transaction: event ID is the deduplication key. No external delivery is claimed. */
+@Injectable()export class MaintenanceRepository{
+ constructor(readonly fb:FirebaseProvider){}
+ async lease(name:string,token:string,seconds:number){return this.fb.db.runTransaction(async tx=>{const ref=this.fb.db.collection('jobLeases').doc(name),d=(await tx.get(ref)).data(),now=Date.now();if(d&&d.until>now&&d.token!==token)return false;tx.set(ref,{token,until:now+seconds*1000});return true;});}
+ async release(name:string,token:string){await this.fb.db.runTransaction(async tx=>{const ref=this.fb.db.collection('jobLeases').doc(name),d=(await tx.get(ref)).data();if(d?.token===token)tx.delete(ref);});}
+ async deliver(id:string){const ref=this.fb.db.collection('notificationOutbox').doc(id),token=randomUUID();const claimed=await this.fb.db.runTransaction(async tx=>{const d=(await tx.get(ref)).data(),now=Date.now();if(!d||['DELIVERED','DEAD'].includes(d.status)||Date.parse(d.nextAttemptAt??d.createdAt)>now||d.leaseUntil>now)return false;tx.update(ref,{leaseToken:token,leaseUntil:now+60000,attempts:(d.attempts??0)+1});return true;});if(!claimed)return false;
+ try{return await this.fb.db.runTransaction(async tx=>{const d=(await tx.get(ref)).data();if(!d||d.leaseToken!==token||d.leaseUntil<=Date.now()||d.status!=='PENDING')return false;if(typeof d.recipient!=='string'||!/^[a-zA-Z0-9_-]{1,128}$/.test(d.recipient)||!['PENDING_OWNER','CONFIRMED','REJECTED','EXPIRED','CANCELLED','COMPLETED','BLOCKED','UNBLOCKED'].includes(d.action))throw Error('Invalid event');const notification=this.fb.db.collection('notifications').doc(createHash('sha256').update(id).digest('hex')),old=await tx.get(notification);if(!old.exists){tx.create(notification,{uid:d.recipient,action:d.action,...(d.bookingId?{bookingId:d.bookingId}:{}),createdAt:d.createdAt,readAt:null});tx.set(this.fb.db.collection('userRevisions').doc(d.recipient),{notification:FieldValue.increment(1)},{merge:true});}tx.update(ref,{status:'DELIVERED',deliveredAt:new Date().toISOString(),leaseUntil:0,leaseToken:null});return true;});}
+ catch{await this.fb.db.runTransaction(async tx=>{const d=(await tx.get(ref)).data();if(!d||d.leaseToken!==token||d.status!=='PENDING')return;tx.update(ref,{status:d.attempts>=8?'DEAD':'PENDING',nextAttemptAt:new Date(Date.now()+Math.min(3600000,1000*2**Math.min(d.attempts,12))).toISOString(),leaseUntil:0,leaseToken:null,lastError:'DELIVERY_FAILED'});});return false;}
+ }
+ async outbox(){const now=new Date().toISOString(),rows=await this.fb.db.collection('notificationOutbox').where('status','==','PENDING').where('nextAttemptAt','<=',now).orderBy('nextAttemptAt').limit(100).get();let delivered=0;for(const row of rows.docs)if(await this.deliver(row.id))delivered++;return delivered;}
+}

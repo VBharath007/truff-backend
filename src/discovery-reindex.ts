@@ -1,0 +1,7 @@
+import 'reflect-metadata';
+import {FieldPath} from 'firebase-admin/firestore';
+import {FirebaseProvider} from './database/firebase.module';
+import {searchFields} from './modules/discovery/search-index';
+/** Trusted backend migration; rebuild only from approved public snapshots, never drafts. */
+export async function reindexDiscovery(fb:FirebaseProvider){const marker=fb.db.collection('system').doc('discoveryIndex');await marker.set({version:1,ready:false});let cursor:string|undefined,count=0;while(true){let q=fb.db.collection('publicTurfs').orderBy(FieldPath.documentId()).limit(100);if(cursor)q=q.startAfter(cursor);const page=await q.get();if(page.empty)break;for(const row of page.docs){await fb.db.runTransaction(async tx=>{const current=await tx.get(row.ref);if(!current.exists)return;const fields=await searchFields(tx,fb.db,current.data()!.projection);tx.update(row.ref,fields);});count++;}cursor=page.docs.at(-1)!.id;}await marker.set({version:1,ready:true,updatedAt:new Date().toISOString()});return{indexed:count};}
+if(require.main===module){const fb=new FirebaseProvider();if(!fb.config.emulator&&process.argv[2]!==fb.config.projectId){console.error('Pass the exact configured project ID to run a live discovery migration.');process.exitCode=1;}else reindexDiscovery(fb).then(r=>console.log(JSON.stringify(r))).catch(()=>{console.error('Discovery reindex failed; search remains unavailable until migration succeeds.');process.exitCode=1;}).finally(()=>fb.db.terminate());}
