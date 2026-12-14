@@ -358,6 +358,15 @@ export class TurfSyncService {
     }));
     const allBookings = rawBookings
       .map((b) => b as TurfBooking)
+      .filter(
+        (b) =>
+          !(
+            String(b.id || '').startsWith('TA-') &&
+            Number(b.totalPriceRupees || 0) === 0 &&
+            !String(b.dateStr || '').trim() &&
+            !String(b.startTime || '').trim()
+          ),
+      )
       .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     const allTeams = rawTeams.map((t) => t as RegisteredTeam);
 
