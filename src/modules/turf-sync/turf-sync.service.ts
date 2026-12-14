@@ -108,7 +108,11 @@ function formatHour(hour: number): string {
 
 function isShuttleCourt(turf: Pick<SyncTurf, 'sport' | 'name'>): boolean {
   const s = `${turf.sport || ''} ${turf.name || ''}`.toLowerCase();
-  return s.includes('badminton') || s.includes('shuttle');
+  return (
+    s.includes('badminton') ||
+    s.includes('shuttle') ||
+    s.includes('settel')
+  );
 }
 
 function resolveShuttlePrice(
@@ -118,8 +122,26 @@ function resolveShuttlePrice(
 ): number | null {
   if (rules.length === 0) return null;
   const sorted = [...rules].sort((a, b) => a.membersCount - b.membersCount);
-  const ceiling = sorted.find((r) => r.membersCount >= membersCount);
-  if (ceiling) return Math.round(ceiling.priceRupees * multiplier);
+  const exact = sorted.find((r) => r.membersCount === membersCount);
+  if (exact) return Math.round(exact.priceRupees * multiplier);
+  const firstRule = sorted[0]!;
+  if (membersCount < firstRule.membersCount) {
+    const perPlayer =
+      firstRule.priceRupees / Math.max(1, firstRule.membersCount);
+    return Math.max(1, Math.round(perPlayer * membersCount * multiplier));
+  }
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const low = sorted[i]!;
+    const high = sorted[i + 1]!;
+    if (membersCount > low.membersCount && membersCount < high.membersCount) {
+      const t =
+        (membersCount - low.membersCount) /
+        Math.max(1, high.membersCount - low.membersCount);
+      const basePrice =
+        low.priceRupees + t * (high.priceRupees - low.priceRupees);
+      return Math.round(basePrice * multiplier);
+    }
+  }
   const maxRule = sorted[sorted.length - 1]!;
   const extra = Math.max(0, membersCount - maxRule.membersCount);
   const perHr =
