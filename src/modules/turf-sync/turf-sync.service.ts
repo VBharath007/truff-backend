@@ -13,6 +13,8 @@ export interface SyncTurf {
   slug: string;
   name: string;
   sport: string;
+  ownerId?: string;
+  ownerEmail?: string;
   subtitle?: string;
   badge?: string;
   surfaceTag?: string;
@@ -227,6 +229,8 @@ export class TurfSyncService {
       slug: String(base.slug || base.id || id),
       name: String(base.name || 'Turf Arena'),
       sport: String(base.sport || 'Football'),
+      ...(base.ownerId ? { ownerId: String(base.ownerId) } : {}),
+      ...(base.ownerEmail ? { ownerEmail: String(base.ownerEmail) } : {}),
       location: base.location || {
         address: String(base.address || ''),
         area: String(base.area || 'Madurai'),
@@ -305,7 +309,10 @@ export class TurfSyncService {
     });
   }
 
-  async getState(): Promise<TurfDatabaseState> {
+  async getState(ownerFilter?: {
+    ownerId?: string;
+    ownerEmail?: string;
+  }): Promise<TurfDatabaseState> {
     const [rawTurfs, rawLeaves, rawBlocks, rawBookings, rawTeams] =
       await Promise.all([
         this.readCollection('turfs'),
@@ -315,23 +322,54 @@ export class TurfSyncService {
         this.readCollection('teams'),
       ]);
 
+    const allTurfs = rawTurfs.map((t) => this.parseTurfDoc(t, String(t.id)));
+    const allLeaves = rawLeaves.map((l) => ({
+      turfId: String(l.turfId || ''),
+      dateStr: String(l.dateStr || ''),
+      reason: l.reason ? String(l.reason) : undefined,
+    }));
+    const allBlocked = rawBlocks.map((b) => ({
+      turfId: String(b.turfId || ''),
+      dateStr: String(b.dateStr || ''),
+      hour: Number(b.hour ?? 0),
+      reason: b.reason ? String(b.reason) : undefined,
+    }));
+    const allBookings = rawBookings
+      .map((b) => b as TurfBooking)
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    const allTeams = rawTeams.map((t) => t as RegisteredTeam);
+
+    const ownerId = ownerFilter?.ownerId?.trim();
+    const ownerEmail = ownerFilter?.ownerEmail?.trim().toLowerCase();
+    if (!ownerId && !ownerEmail) {
+      return {
+        turfs: allTurfs,
+        leaves: allLeaves,
+        blockedSlots: allBlocked,
+        bookings: allBookings,
+        teams: allTeams,
+      };
+    }
+
+    const turfs = allTurfs.filter((t) => {
+      const idMatch =
+        Boolean(ownerId) && Boolean(t.ownerId) && t.ownerId === ownerId;
+      const emailMatch =
+        Boolean(ownerEmail) &&
+        Boolean(t.ownerEmail) &&
+        t.ownerEmail!.trim().toLowerCase() === ownerEmail;
+      return idMatch || emailMatch;
+    });
+    const ownedIds = new Set(turfs.map((t) => t.id));
+
     return {
-      turfs: rawTurfs.map((t) => this.parseTurfDoc(t, String(t.id))),
-      leaves: rawLeaves.map((l) => ({
-        turfId: String(l.turfId || ''),
-        dateStr: String(l.dateStr || ''),
-        reason: l.reason ? String(l.reason) : undefined,
-      })),
-      blockedSlots: rawBlocks.map((b) => ({
-        turfId: String(b.turfId || ''),
-        dateStr: String(b.dateStr || ''),
-        hour: Number(b.hour ?? 0),
-        reason: b.reason ? String(b.reason) : undefined,
-      })),
-      bookings: rawBookings
-        .map((b) => b as TurfBooking)
-        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
-      teams: rawTeams.map((t) => t as RegisteredTeam),
+      turfs,
+      leaves: allLeaves.filter((l) => ownedIds.has(l.turfId)),
+      blockedSlots: allBlocked.filter((b) => ownedIds.has(b.turfId)),
+      bookings: allBookings.filter((b) => ownedIds.has(b.turfId)),
+      teams: allTeams.filter(
+        (t) => Boolean(t.preferredTurfId) && ownedIds.has(t.preferredTurfId!),
+      ),
     };
   }
 
@@ -345,9 +383,16 @@ export class TurfSyncService {
           throw new BadRequestException('Invalid turf payload');
         }
         const id = turf.id || `turf-${Date.now()}`;
+        const ownerId =
+          (turf.ownerId || payload?.ownerId || '').toString().trim() || undefined;
+        const ownerEmail =
+          (turf.ownerEmail || payload?.ownerEmail || '').toString().trim() ||
+          undefined;
         const saved: SyncTurf = {
           ...turf,
           id,
+          ...(ownerId ? { ownerId } : {}),
+          ...(ownerEmail ? { ownerEmail } : {}),
           slug:
             turf.slug ||
             turf.name
@@ -358,6 +403,8 @@ export class TurfSyncService {
         };
         await this.writeDoc('turfs', id, {
           ...saved,
+          ...(ownerId ? { ownerId } : {}),
+          ...(ownerEmail ? { ownerEmail } : {}),
           area: saved.location?.area || '',
           city: saved.location?.city || '',
           address: saved.location?.address || '',
@@ -373,7 +420,12 @@ export class TurfSyncService {
         const { turfId, updates } = payload;
         const existing = db.turfs.find((t) => t.id === turfId);
         if (!existing) throw new NotFoundException('Turf not found');
-        const updated: SyncTurf = { ...existing, ...updates };
+        const updated: SyncTurf = {
+          ...existing,
+          ...updates,
+          ownerId: updates?.ownerId || existing.ownerId,
+          ownerEmail: updates?.ownerEmail || existing.ownerEmail,
+        };
         await this.writeDoc('turfs', updated.id, {
           ...updated,
           area: updated.location?.area || '',

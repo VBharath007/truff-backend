@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Req } from '@nestjs/common';
+import { Controller, Get, Post, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { TurfSyncService } from './turf-sync.service';
 
@@ -7,8 +7,11 @@ export class TurfSyncController {
   constructor(private readonly syncService: TurfSyncService) {}
 
   @Get()
-  async getSyncState() {
-    const data = await this.syncService.getState();
+  async getSyncState(
+    @Query('ownerId') ownerId?: string,
+    @Query('ownerEmail') ownerEmail?: string,
+  ) {
+    const data = await this.syncService.getState({ ownerId, ownerEmail });
     return { success: true, data, ...data };
   }
 
